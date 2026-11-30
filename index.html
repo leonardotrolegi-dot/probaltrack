@@ -431,6 +431,16 @@
   .tips-more{font-size:11.5px;color:#1f7244;font-weight:800;text-align:center;margin:4px 0 6px;cursor:pointer;text-decoration:underline}
   .tips-hide{display:flex;align-items:center;justify-content:center;gap:7px;font-size:11.5px;color:#7d887f;margin-top:11px;cursor:pointer}
   .tips-hide input{width:15px;height:15px;accent-color:#2f6b43;cursor:pointer}
+  .tips-vlist{margin-top:2px}
+  .tips-vrow{display:flex;align-items:center;gap:8px;padding:5px 0;border-bottom:1px solid #eef1ec}
+  .tips-vrow:last-child{border-bottom:0}
+  .tips-vrow .dot{width:9px;height:9px;border-radius:50%;flex:none}
+  .tips-vrow .nm{flex:none;width:74px;font-size:11.5px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .tips-vrow .mid{flex:1;display:flex;flex-direction:column;gap:2px;min-width:0}
+  .tips-vrow .mid .bar{height:6px;border-radius:4px;background:#eceee8;overflow:hidden}
+  .tips-vrow .mid .bar>i{display:block;height:100%;border-radius:4px}
+  .tips-vrow .mid .kg{font-size:9px;color:#7d887f;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .tips-vrow .pct{flex:none;width:38px;text-align:right;font-size:12.5px;font-weight:800}
   .hutil{background:var(--accent);color:#fff;border-radius:11px;padding:12px 13px;margin-top:6px;display:flex;justify-content:space-between;align-items:center;gap:8px}
   .hutil .k{font-size:12px;opacity:.9}.hutil .v{font-size:19px;font-weight:800;font-variant-numeric:tabular-nums}
   .hmline{display:flex;justify-content:space-between;background:var(--accent-soft);border-radius:10px;padding:9px 11px;margin-top:9px;font-size:12px;color:var(--ink-soft)}
@@ -3006,6 +3016,9 @@ Martin|JORGE DANIEL ORTIZ OCAMPOS|
   // Historial de versiones (changelog). Al agregar una mejora: sumar una entrada
   // arriba con la fecha y bumpear el número. APP_VERSION = la última entrada.
   var CHANGELOG = [
+    { v:"1.184", d:"30/11/2026", n:[
+        "Panel de bienvenida de Gestión: debajo del total del equipo se agregó un desglose chico «Por vendedor» con el % de logro de su meta del mes (kg vendido / objetivo y %), ordenado de mayor a menor %."
+      ] },
     { v:"1.183", d:"28/11/2026", n:[
         "Reporte semanal: al lado de «kg del mes» se agregó «kg mes ant.» (total del mes anterior de cada vendedor), para comparar de un vistazo cómo viene contra el mes pasado."
       ] },
@@ -3435,7 +3448,14 @@ Martin|JORGE DANIEL ORTIZ OCAMPOS|
       list.push({nome:c.nome, vendedor:c.vendedor||"", previsto:prev, comprado:comp, pct:Math.round(comp/prev*100)});
     });
     list.sort(function(a,b){ return (a.pct-b.pct) || (b.previsto-a.previsto); }); // del que menos compró de lo previsto (menor %) al que más
-    return {vendido:vendido, objetivo:objetivo, pct:pct, falta:(objetivo>vendido?objetivo-vendido:0), clients:list};
+    // % de logro de su meta por vendedor (kg y %)
+    var perSeller=SELLERS.map(function(s){
+      var v=0; if(kgIdx!=null) clientsForSeller(s.id).forEach(function(c){ if(c.meses && c.meses[kgIdx]!=null) v+=(+c.meses[kgIdx]||0); });
+      var o=0, od=objSellerData(s.id,y)||{}; OBJ_LINES.forEach(function(l){ if(od[l]&&od[l][curMn-1]!=null) o+=(+od[l][curMn-1]||0); });
+      return {name:s.name, color:s.color, vendido:v, objetivo:o, pct:(o>0?Math.round(v/o*100):null)};
+    }).filter(function(x){ return x.objetivo>0 || x.vendido>0; });
+    perSeller.sort(function(a,b){ return (b.pct==null?-1:b.pct)-(a.pct==null?-1:a.pct); }); // mayor % primero
+    return {vendido:vendido, objetivo:objetivo, pct:pct, falta:(objetivo>vendido?objetivo-vendido:0), perSeller:perSeller, clients:list};
   }
   function renderMgrTips(t){
     var card=$("#tipsCard"); if(!card) return;
@@ -3446,6 +3466,17 @@ Martin|JORGE DANIEL ORTIZ OCAMPOS|
       '<div class="tips-bar"><span style="width:'+pctW+'%"></span></div>'+
       '<div class="tips-sub"><span>Vendido: <b>'+fmtKg(t.vendido)+' kg</b></span><span>Objetivo: '+fmtKg(t.objetivo)+' kg</span></div>'+
       (t.falta>0?'<div class="tips-sub" style="margin-top:3px"><span style="color:#b23b3b;font-weight:700">Faltan '+fmtKg(t.falta)+' kg para la meta</span></div>':'')+'</div>'; }
+    if(t.perSeller && t.perSeller.length){
+      html+='<div class="tips-sec">📋 Por vendedor · % de su meta del mes</div>';
+      html+='<div class="tips-vlist">'+t.perSeller.map(function(v){
+        var col=(v.pct==null)?"#9aa39a":pctCol2(v.pct), pw=(v.pct==null)?0:Math.max(2,Math.min(100,v.pct));
+        return '<div class="tips-vrow"><span class="dot" style="background:'+(v.color||"#2f6b43")+'"></span>'+
+          '<span class="nm">'+esc(firstName(v.name))+'</span>'+
+          '<span class="mid"><span class="bar"><i style="width:'+pw+'%;background:'+col+'"></i></span>'+
+          '<span class="kg">'+fmtKg(v.vendido)+(v.objetivo>0?" / "+fmtKg(v.objetivo):"")+' kg</span></span>'+
+          '<span class="pct" style="color:'+col+'">'+(v.pct==null?"—":v.pct+"%")+'</span></div>';
+      }).join("")+'</div>';
+    }
     if(t.clients.length){
       html+='<div class="tips-sec">📊 Clientes proyectados · del que menos compró de lo previsto (% cumplido)</div>';
       var row=function(c){ var pw=Math.max(2,Math.min(100,c.pct)), col=pctCol2(c.pct);
