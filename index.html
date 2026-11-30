@@ -1714,7 +1714,8 @@
         <div id="vpCmpLegend" class="vp-cmp-leg hidden"></div>
         <div id="vpChart"></div>
       </div>
-      <button class="pl-open" id="vpXlsBtn" style="margin-top:10px">⬇ Exportar ventas a Excel (toneladas)</button>
+      <button class="pl-open" id="vpChartPdfBtn" style="margin-top:10px">🖼️ Enviar gráfico a PDF (para presentación)</button>
+      <button class="pl-open" id="vpXlsBtn" style="margin-top:8px">⬇ Exportar ventas a Excel (toneladas)</button>
       <button class="pl-open" id="vpXlsCliVendBtn" style="margin-top:8px">⬇ Exportar por cliente y vendedor (Excel)</button>
     </div>
   </div>
@@ -3017,6 +3018,11 @@ Martin|JORGE DANIEL ORTIZ OCAMPOS|
   // Historial de versiones (changelog). Al agregar una mejora: sumar una entrada
   // arriba con la fecha y bumpear el número. APP_VERSION = la última entrada.
   var CHANGELOG = [
+    { v:"1.186", d:"30/11/2026", n:[
+        "Ventas: nuevo botón «Enviar gráfico a PDF» — exporta el gráfico de ventas (con título, vendedor/equipo y fecha) a un PDF listo para recortar y usar en presentaciones.",
+        "Clientes (informe de visitas): se agregó «clientes activos» (los que compran, kg>0) con el % visitado y «visitas a activos», para saber cuántas visitas se hicieron sobre la cartera activa — en la vista del vendedor y en la de Gestión (por vendedor y del equipo).",
+        "80/20: se agregó el % de clientes clave visitados y un acceso «sin visitar» con la lista de los clientes clave que todavía no recibieron visita — en la cartera del vendedor y en el 80/20 de Gestión."
+      ] },
     { v:"1.185", d:"30/11/2026", n:[
         "Ventas: nuevo botón «Exportar por cliente y vendedor (Excel)» — total de ventas por cliente con su vendedor; si un cliente tiene varios vendedores, una fila por cada uno con su parte (y el total del cliente y el %). Los clientes con más de un vendedor quedan resaltados."
       ] },
@@ -3680,6 +3686,29 @@ Martin|JORGE DANIEL ORTIZ OCAMPOS|
     return out;
   }
   function clientsForSeller(sellerId){ var s=SELLER_BY[sellerId]; if(!s) return []; return CAT_CLI.filter(function(c){ return sellerMatchName(s.name, c.vendedor); }); }
+  // Clientes ACTIVOS = clientes de la base de ventas (que compran, kg>0), fusionando estancias por nombre
+  function activeClientNamesFor(sellerId){
+    var s=SELLER_BY[sellerId]; if(!s) return [];
+    var byName={};
+    CAT_CLI.forEach(function(c){ if(!sellerMatchName(s.name, c.vendedor)) return; var k=c.nome; byName[k]=(byName[k]||0)+(+c.kg||0); });
+    return Object.keys(byName).filter(function(k){ return byName[k]>0; });
+  }
+  function activeClientNamesAll(){
+    var byName={}, ss={}; SELLERS.forEach(function(x){ ss[norm(x.name)]=1; });
+    CAT_CLI.forEach(function(c){ var k=c.nome; byName[k]=(byName[k]||0)+(+c.kg||0); });
+    return Object.keys(byName).filter(function(k){ return byName[k]>0; });
+  }
+  // {n: total activos, visits: visitas hechas a activos, visited: activos distintos visitados}
+  function activeClientStats(names, list){
+    var set={}; (names||[]).forEach(function(n){ set[norm(n)]=1; });
+    var visits=0, vset={};
+    (list||[]).filter(function(x){ return x.motivo==="Cliente"; }).forEach(function(x){ if(set[norm(x.cliente)]){ visits++; vset[norm(x.cliente)]=1; } });
+    return { n:(names||[]).length, visits:visits, visited:Object.keys(vset).length };
+  }
+  function activeKpiHTML(st){
+    return '<div class="kpi"><b>'+st.n+'</b><span>clientes activos'+(st.n?(' · '+Math.round(st.visited/st.n*100)+'% vis.'):'')+'</span></div>'+
+           '<div class="kpi"><b>'+st.visits+'</b><span>visitas a activos</span></div>';
+  }
   var VCTX="seller", VMGRSEL="__team__", VMGRSET=null;
   // Pool de clientes analizado según contexto (vendedor / gestor-equipo / gestor-selección)
   function ventasPool(){
@@ -4659,6 +4688,63 @@ Martin|JORGE DANIEL ORTIZ OCAMPOS|
   }
   if($("#vpXlsCliVendBtn")) $("#vpXlsCliVendBtn").addEventListener("click", exportClienteVendedorExcel);
 
+  // ---- Enviar el gráfico de ventas a PDF (para recortar / presentación) ----
+  function exportChartPDF(){
+    var svg = $("#vpChart") ? $("#vpChart").querySelector("svg") : null;
+    var btn=$("#vpChartPdfBtn"), old=btn?btn.textContent:"";
+    if(!svg){ toast("No hay gráfico para exportar.", true); return; }
+    if(btn){ btn.disabled=true; btn.textContent="Generando…"; }
+    function fin(){ if(btn){ btn.disabled=false; btn.textContent=old; } }
+    try{
+      var vb=(svg.getAttribute("viewBox")||"0 0 340 190").split(/\s+/).map(Number);
+      var vw=vb[2]||340, vh=vb[3]||190;
+      var clone=svg.cloneNode(true);
+      clone.setAttribute("xmlns","http://www.w3.org/2000/svg");
+      clone.setAttribute("width", vw); clone.setAttribute("height", vh);
+      var svgStr=new XMLSerializer().serializeToString(clone);
+      var ttl=($("#vpTtl")&&$("#vpTtl").textContent||"Ventas").trim();
+      var sub=($("#vpSeller")&&$("#vpSeller").textContent||"").trim();
+      var legEl=$("#vpCmpLegend"); var legTxt=(legEl && !legEl.classList.contains("hidden")) ? legEl.textContent.replace(/\s+/g," ").trim() : "";
+      var img=new Image();
+      img.onload=function(){
+        try{
+          var PW=794, PH=1123, SCALE=2;
+          var c=document.createElement("canvas"); c.width=PW*SCALE; c.height=PH*SCALE;
+          var x=c.getContext("2d"); x.scale(SCALE,SCALE);
+          x.fillStyle="#fff"; x.fillRect(0,0,PW,PH);
+          if(_logoImg && _logoImg.complete && _logoImg.naturalWidth){
+            var ww=PW*0.72, wh=_logoImg.naturalHeight*ww/_logoImg.naturalWidth;
+            x.save(); x.globalAlpha=0.05; x.drawImage(_logoImg,(PW-ww)/2,(PH-wh)/2,ww,wh); x.restore();
+            var lw=118, lh=_logoImg.naturalHeight*lw/_logoImg.naturalWidth; x.drawImage(_logoImg,(PW-lw)/2,30,lw,lh);
+          }
+          x.textAlign="center";
+          x.fillStyle="#245334"; x.font="bold 22px Arial, sans-serif"; x.fillText(ttl, PW/2, 112);
+          x.fillStyle="#7d887f"; x.font="13px Arial, sans-serif";
+          x.fillText((sub?sub+" · ":"")+"generado "+fmtDate(todayISO()), PW/2, 134);
+          var M=40, chartW=PW-2*M, chartH=Math.round(chartW*vh/vw), chartY=160;
+          x.drawImage(img, M, chartY, chartW, chartH);
+          var fy=chartY+chartH+18;
+          if(legTxt){ x.fillStyle="#5a6a5f"; x.font="12px Arial, sans-serif"; x.fillText(legTxt, PW/2, fy); }
+          x.fillStyle="#9aa39a"; x.font="10px Arial, sans-serif"; x.fillText("Probal Track · Ventas", PW/2, PH-34);
+          var pages=[{jpeg:b64ToBytes(c.toDataURL("image/jpeg",0.92)), w:c.width, h:c.height}];
+          var pdf=buildPDF(pages);
+          var fname="Grafico_"+ttl.replace(/[^0-9A-Za-zÁÉÍÓÚáéíóúÑñ ]/g,"").replace(/\s+/g,"_").slice(0,40)+"_"+todayISO()+".pdf";
+          if(!(window.claude && window.claude.use)){
+            var blob=new Blob([pdf],{type:"application/pdf"}), url=URL.createObjectURL(blob);
+            var a=document.createElement("a"); a.href=url; a.download=fname; document.body.appendChild(a); a.click(); a.remove();
+            setTimeout(function(){ URL.revokeObjectURL(url); },3000); toast("Gráfico PDF generado ✓"); fin(); return;
+          }
+          var pd; try{ pd=window.claude.use("downloads"); }catch(e){ pd=null; }
+          if(!pd){ toast("Exportar PDF no disponible aquí.", true); fin(); return; }
+          Promise.resolve(pd).then(function(dl){ dl.save({filename:fname,data:pdf}).then(function(){ toast("Gráfico PDF generado ✓"); }).catch(function(err){ toast((err&&err.code==="declined")?"Exportación cancelada.":"No se pudo guardar el PDF.", true); }); fin(); }, function(){ toast("Exportar PDF no disponible.", true); fin(); });
+        }catch(e){ toast("No se pudo generar el PDF.", true); fin(); }
+      };
+      img.onerror=function(){ toast("No se pudo renderizar el gráfico.", true); fin(); };
+      img.src="data:image/svg+xml;charset=utf-8,"+encodeURIComponent(svgStr);
+    }catch(e){ toast("Error al generar el PDF.", true); fin(); }
+  }
+  if($("#vpChartPdfBtn")) $("#vpChartPdfBtn").addEventListener("click", exportChartPDF);
+
   // ---- comparación de años en el gráfico de ventas (2026 vs 2027, por vendedor/equipo o cliente) ----
   var vpCmp=false, vpCmpA=null, vpCmpB=null;
   function poolMatch(vend){
@@ -5534,12 +5620,14 @@ Martin|JORGE DANIEL ORTIZ OCAMPOS|
     });
     return g;
   }
-  function clienteKPIs(list){
+  function clienteKPIs(list, sellerId){
     var g=latestByName(list,"Cliente"), total=0, perd=0, vis={};
     list.filter(function(x){return x.motivo==="Cliente";}).forEach(function(x){ total++; vis[x.cliente]=1; });
     Object.keys(g).forEach(function(k){ if(g[k].situacao==="Perdido") perd++; });
+    var act = sellerId ? activeClientStats(activeClientNamesFor(sellerId), list) : null;
     return '<div class="kpi"><b>'+total+'</b><span>visitas totales</span></div>'+
            '<div class="kpi"><b>'+Object.keys(vis).length+'</b><span>clientes visitados</span></div>'+
+           (act ? activeKpiHTML(act) : '')+
            '<div class="kpi"><b>'+perd+'</b><span>clientes perdidos</span></div>';
   }
   // universo de prospectos "existentes" (creados/importados) para contarlos aunque
@@ -5678,7 +5766,7 @@ Martin|JORGE DANIEL ORTIZ OCAMPOS|
     if(current && current.mkt){ renderMktChart(which); return; }
     var list = vFilt(visitsFor(current.id), fSeller);
     if(which==="prospectos"){ renderProspectos(list); return; }
-    var opts = {label:"clientes", kpiHTML:clienteKPIs(list),
+    var opts = {label:"clientes", kpiHTML:clienteKPIs(list, current.id),
       legendExtra:function(d){ var kg=kgFor(d.name); return kg? fmtKg(kg)+' kg' : ''; } };
     drawDonut(aggregate(list, "Cliente"), $("#kpiClientes"), $("#chartClientes"), opts);
   }
@@ -5738,10 +5826,13 @@ Martin|JORGE DANIEL ORTIZ OCAMPOS|
 
     var emDia = rows.filter(function(r){return r.status.k===0;}).length;
     var aVisitar = rows.filter(function(r){return r.status.k>=1;}).length;
+    var sinVis = rows.filter(function(r){return r.stat.count===0;}).length;
+    var pctVis = rows.length ? Math.round((rows.length-sinVis)/rows.length*100) : 0;
     $("#kpiCarteira").innerHTML =
-      '<button class="kpi kpi-btn" data-f="all"><b>'+rows.length+'</b><span>clientes clave</span></button>'+
+      '<button class="kpi kpi-btn" data-f="all"><b>'+rows.length+'</b><span>clientes clave · '+pctVis+'% vis.</span></button>'+
       '<button class="kpi kpi-btn" data-f="ok"><b>'+emDia+'</b><span>al día</span></button>'+
-      '<button class="kpi kpi-btn" data-f="todo"><b>'+aVisitar+'</b><span>por visitar</span></button>';
+      '<button class="kpi kpi-btn" data-f="todo"><b>'+aVisitar+'</b><span>por visitar</span></button>'+
+      '<button class="kpi kpi-btn" data-f="nunca"><b>'+sinVis+'</b><span>sin visitar</span></button>';
 
     // KPIs clicáveis → lista de quais são
     var detEl = $("#carteiraKpiDetail"); detEl.classList.add("hidden"); detEl.innerHTML="";
@@ -5749,8 +5840,8 @@ Martin|JORGE DANIEL ORTIZ OCAMPOS|
     function showKpi(f, btn){
       if(curF===f){ curF=null; detEl.classList.add("hidden"); $$(".kpi-btn").forEach(function(b){b.classList.remove("on");}); return; }
       curF=f; $$(".kpi-btn").forEach(function(b){ b.classList.toggle("on", b===btn); });
-      var sub = rows.filter(function(r){ return f==="all" || (f==="ok" && r.status.k===0) || (f==="todo" && r.status.k>=1); });
-      var title = f==="all"?"Todos los clientes clave":(f==="ok"?"Al día":"Por visitar");
+      var sub = rows.filter(function(r){ return f==="all" || (f==="ok" && r.status.k===0) || (f==="todo" && r.status.k>=1) || (f==="nunca" && r.stat.count===0); });
+      var title = f==="all"?"Todos los clientes clave":(f==="ok"?"Al día":(f==="nunca"?"Sin visitar aún":"Por visitar"));
       detEl.innerHTML = '<div class="kd-title">'+title+' ('+sub.length+')</div>'+
         sub.map(function(r){ return '<div class="kd-row"><span class="pill '+r.status.cls+'">'+r.status.label+'</span><span class="kd-nm">'+esc(r.c)+(r.e?' <small style="color:var(--ink-faint)">· '+esc(r.e)+'</small>':'')+'</span><span class="kd-c">'+r.stat.count+' vis.</span></div>'; }).join("") ||
         '<div class="kd-row" style="color:var(--ink-faint)">Nada aquí.</div>';
@@ -6147,9 +6238,10 @@ Martin|JORGE DANIEL ORTIZ OCAMPOS|
     var total = data.reduce(function(s,x){return s+x.count;},0);
     var kpiHTML;
     if(which==="clientes"){
-      var gc=latestByName(allVisitsMgr(),"Cliente"), perd=0; Object.keys(gc).forEach(function(k){ if(gc[k].situacao==="Perdido") perd++; });
+      var allV=allVisitsMgr(), gc=latestByName(allV,"Cliente"), perd=0; Object.keys(gc).forEach(function(k){ if(gc[k].situacao==="Perdido") perd++; });
       kpiHTML='<div class="kpi"><b>'+total+'</b><span>visitas totales</span></div>'+
               '<div class="kpi"><b>'+data.length+'</b><span>vendedores</span></div>'+
+              activeKpiHTML(activeClientStats(activeClientNamesAll(), allV))+
               '<div class="kpi"><b>'+perd+'</b><span>clientes perdidos</span></div>';
     } else {
       $("#mSemProsp").innerHTML = semaforoHTML(prospStates(allVisitsMgr(), prospUniverse("all")));
@@ -6277,7 +6369,8 @@ Martin|JORGE DANIEL ORTIZ OCAMPOS|
     var data = aggregate(list, motivo);
     var total = data.reduce(function(x,y){return x+y.count;},0);
     var kpiHTML = '<div class="kpi"><b>'+total+'</b><span>visitas de '+esc(firstName(s.name))+'</span></div>'+
-                  '<div class="kpi"><b>'+data.length+'</b><span>'+label+'</span></div>';
+                  '<div class="kpi"><b>'+data.length+'</b><span>'+label+' visitados</span></div>';
+    if(which==="clientes"){ kpiHTML += activeKpiHTML(activeClientStats(activeClientNamesFor(sellerId), list)); }
     if(which==="prospectos"){ var mse=$("#mSemProsp"); if(mse) mse.innerHTML = semaforoHTML(prospStates(list, prospUniverse(sellerId))); }
     var back ='<div class="drill-head"><button class="drill-back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>Todos</button>'+
       '<span class="drill-name"><span class="sd" style="background:'+s.color+'"></span>'+esc(s.name)+'</span></div>';
@@ -6343,8 +6436,12 @@ Martin|JORGE DANIEL ORTIZ OCAMPOS|
     var list=keyVisits(sellerId).map(function(v){ var r={}; for(var k in v){r[k]=v[k];} r.sellerId=sellerId; return r; });
     var data=aggregateAll(list);
     var total=data.reduce(function(x,y){return x+y.count;},0);
+    var _autoK=keyClientsFor(sellerId), _keysK=_autoK.length?_autoK:(KEY[sellerId]||[]);
+    var _visSet={}; list.forEach(function(x){ if(!x.stateChange) _visSet[x.cliente]=1; });
+    var _nKey=_keysK.length, _nVis=_keysK.filter(function(k){ return _visSet[k.id]; }).length, _pctKey=_nKey?Math.round(_nVis/_nKey*100):0, _nNunca=_nKey-_nVis;
     var kpiHTML='<div class="kpi"><b>'+total+'</b><span>visitas de '+esc(firstName(s.name))+'</span></div>'+
-                '<div class="kpi"><b>'+data.length+'</b><span>clientes clave</span></div>';
+                '<div class="kpi"><b>'+_nKey+'</b><span>clientes clave · '+_pctKey+'% vis.</span></div>'+
+                '<div class="kpi"><b>'+_nNunca+'</b><span>sin visitar</span></div>';
     var back='<div class="drill-head"><button class="drill-back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>Todos</button>'+
       '<span class="drill-name"><span class="sd" style="background:'+s.color+'"></span>'+esc(s.name)+'</span></div>';
     drawDonut(data, $("#mKpiCart"), $("#mChartCart"), {
@@ -6363,7 +6460,8 @@ Martin|JORGE DANIEL ORTIZ OCAMPOS|
       rows.sort(function(a,b){ return (b.st.k-a.st.k) || ((b.st.days||0)-(a.st.days||0)); });
       var nOk=rows.filter(function(r){return r.st.k===0;}).length;
       var nFalta=rows.filter(function(r){return r.st.k>=1;}).length;
-      mcl.innerHTML = '<div class="kd-title" style="margin-top:14px">Clientes clave de '+esc(firstName(s.name))+' — '+nFalta+' por visitar · '+nOk+' al día</div>'+
+      var nNunca=rows.filter(function(r){return r.n===0;}).length;
+      mcl.innerHTML = '<div class="kd-title" style="margin-top:14px">Clientes clave de '+esc(firstName(s.name))+' — '+nNunca+' sin visitar · '+nFalta+' por visitar · '+nOk+' al día</div>'+
         rows.map(function(r){ return '<div class="kd-row"><span class="pill '+r.st.cls+'">'+r.st.label+'</span><span class="kd-nm">'+esc(r.c)+(r.e?' <small style="color:var(--ink-faint)">· '+esc(r.e)+'</small>':'')+'</span><span class="kd-c">'+r.n+' vis.</span></div>'; }).join("") ||
         '<div class="kd-row" style="color:var(--ink-faint)">Sin clientes clave.</div>';
     }
