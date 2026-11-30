@@ -1715,6 +1715,7 @@
         <div id="vpChart"></div>
       </div>
       <button class="pl-open" id="vpXlsBtn" style="margin-top:10px">⬇ Exportar ventas a Excel (toneladas)</button>
+      <button class="pl-open" id="vpXlsCliVendBtn" style="margin-top:8px">⬇ Exportar por cliente y vendedor (Excel)</button>
     </div>
   </div>
 
@@ -3016,6 +3017,9 @@ Martin|JORGE DANIEL ORTIZ OCAMPOS|
   // Historial de versiones (changelog). Al agregar una mejora: sumar una entrada
   // arriba con la fecha y bumpear el número. APP_VERSION = la última entrada.
   var CHANGELOG = [
+    { v:"1.185", d:"30/11/2026", n:[
+        "Ventas: nuevo botón «Exportar por cliente y vendedor (Excel)» — total de ventas por cliente con su vendedor; si un cliente tiene varios vendedores, una fila por cada uno con su parte (y el total del cliente y el %). Los clientes con más de un vendedor quedan resaltados."
+      ] },
     { v:"1.184", d:"30/11/2026", n:[
         "Panel de bienvenida de Gestión: debajo del total del equipo se agregó un desglose chico «Por vendedor» con el % de logro de su meta del mes (kg vendido / objetivo y %), ordenado de mayor a menor %."
       ] },
@@ -4610,6 +4614,50 @@ Martin|JORGE DANIEL ORTIZ OCAMPOS|
     });
   }
   if($("#vpXlsBtn")) $("#vpXlsBtn").addEventListener("click", exportVentasExcel);
+  // Export: total por cliente + vendedor (si un cliente tiene varios vendedores, una fila por cada uno)
+  function exportClienteVendedorExcel(){
+    var btn=$("#vpXlsCliVendBtn"), lbl="⬇ Exportar por cliente y vendedor (Excel)"; if(btn){ btn.disabled=true; btn.textContent="Generando…"; }
+    function done(){ if(btn){ btn.disabled=false; btn.textContent=lbl; } }
+    loadXLSX(function(){
+      try{
+        var X=window.XLSX, pool=ventasPool(), list=pool.list||[];
+        if(!list.length){ toast("No hay ventas para exportar todavía.", true); done(); return; }
+        var map={};
+        list.forEach(function(c){ var nm=c.nome||"—", v=(c.vendedor&&(""+c.vendedor).trim())||"(sin vendedor)";
+          var tot=(c.kg!=null)?(+c.kg||0):(c.meses?c.meses.reduce(function(a,b){return a+(+b||0);},0):0);
+          if(!map[nm]) map[nm]={total:0, byVend:{}}; map[nm].byVend[v]=(map[nm].byVend[v]||0)+tot; map[nm].total+=tot; });
+        var clientes=Object.keys(map).map(function(nm){ return {nome:nm, total:map[nm].total, byVend:map[nm].byVend}; }).sort(function(a,b){ return b.total-a.total; });
+        if(!clientes.length || clientes.every(function(c){ return c.total<=0; })){ toast("No hay ventas para exportar todavía.", true); done(); return; }
+        var thin={style:"thin",color:{rgb:"DDE3DA"}}, BORD={top:thin,bottom:thin,left:thin,right:thin};
+        var HEAD={font:{bold:true,color:{rgb:"FFFFFF"},sz:11},fill:{fgColor:{rgb:"1F7244"}},alignment:{horizontal:"center",vertical:"center"},border:BORD};
+        var aoa=[["Cliente","Vendedor","Ventas (t)","Total cliente (t)","% del cliente","Nº vend."]], rowMeta=[], grand=0;
+        clientes.forEach(function(cl){
+          var vends=Object.keys(cl.byVend).sort(function(a,b){ return cl.byVend[b]-cl.byVend[a]; }), nV=vends.length;
+          vends.forEach(function(v){ aoa.push([cl.nome, v, cl.byVend[v]/1000, cl.total/1000, (cl.total>0?cl.byVend[v]/cl.total:0), nV]); rowMeta.push({multi:nV>1}); });
+          grand+=cl.total;
+        });
+        aoa.push(["TOTAL","", grand/1000, grand/1000, 1, ""]); rowMeta.push({total:true});
+        var ws=X.utils.aoa_to_sheet(aoa), nR=aoa.length, nC=aoa[0].length;
+        ws['!cols']=[{wch:36},{wch:26},{wch:12},{wch:14},{wch:11},{wch:9}];
+        ws['!autofilter']={ref:X.utils.encode_range({s:{r:0,c:0},e:{r:nR-1,c:nC-1}})};
+        for(var R=0;R<nR;R++){ for(var C=0;C<nC;C++){
+          var addr=X.utils.encode_cell({r:R,c:C}), cell=ws[addr]; if(!cell){ cell={t:"s",v:""}; ws[addr]=cell; }
+          if(R===0){ cell.s=HEAD; continue; }
+          var meta=rowMeta[R-1]||{}, isTot=!!meta.total;
+          var base=isTot?{font:{bold:true,color:{rgb:"245334"}},fill:{fgColor:{rgb:"E9F1E6"}},border:BORD}:(meta.multi?{fill:{fgColor:{rgb:"FFF7E6"}},border:BORD}:(R%2===0?{fill:{fgColor:{rgb:"FAFBF9"}},border:BORD}:{border:BORD}));
+          if((C===2||C===3) && typeof cell.v==='number') cell.z='#,##0.0';
+          if(C===4 && typeof cell.v==='number') cell.z='0%';
+          if(C===0||C===1) base=Object.assign({},base,{alignment:{horizontal:"left"}});
+          cell.s=base;
+        } }
+        var wb=X.utils.book_new(); X.utils.book_append_sheet(wb, ws, "Cliente y vendedor");
+        X.writeFile(wb, "Ventas_cliente_vendedor_"+todayISO()+".xlsx");
+        toast("Excel generado ✓");
+      }catch(e){ toast("Error al generar el Excel.", true); }
+      done();
+    });
+  }
+  if($("#vpXlsCliVendBtn")) $("#vpXlsCliVendBtn").addEventListener("click", exportClienteVendedorExcel);
 
   // ---- comparación de años en el gráfico de ventas (2026 vs 2027, por vendedor/equipo o cliente) ----
   var vpCmp=false, vpCmpA=null, vpCmpB=null;
