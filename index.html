@@ -1742,6 +1742,7 @@
         <div id="planChart"></div>
         <div class="pl-legend"><span><i class="li-pv"></i>Previsto</span><span><i class="li-rz"></i>Realizado</span><span><i class="li-ob"></i>Objetivo</span></div>
       </div>
+      <button class="pl-open" id="planChartPdfBtn" style="margin:0 0 8px">🖼️ Enviar gráfico a PDF (para presentación)</button>
       <button class="pl-open" id="planXlsBtn" style="background:#1f7244;margin:0 0 12px">⬇ Exportar a Excel · Previsto vs Realizado</button>
       <input type="text" id="planSearch" class="vp-search" placeholder="Buscar cliente…" autocomplete="off" style="margin-bottom:10px">
       <div id="planList"></div>
@@ -3018,6 +3019,10 @@ Martin|JORGE DANIEL ORTIZ OCAMPOS|
   // Historial de versiones (changelog). Al agregar una mejora: sumar una entrada
   // arriba con la fecha y bumpear el número. APP_VERSION = la última entrada.
   var CHANGELOG = [
+    { v:"1.187", d:"30/11/2026", n:[
+        "Clientes (Gestión): al tocar el nombre de un vendedor, su resumen ahora también muestra «clientes activos», «% visitado» y «visitas a activos» (antes solo aparecía en la vista del equipo; el detalle del vendedor no estaba mostrando esos KPIs).",
+        "Planificación: nuevo botón «Enviar gráfico a PDF» para el gráfico de barras «Previsto vs Realizado vs Objetivo» — sale en PDF con título, vendedor/equipo, año y la referencia de colores, listo para la presentación."
+      ] },
     { v:"1.186", d:"30/11/2026", n:[
         "Ventas: nuevo botón «Enviar gráfico a PDF» — exporta el gráfico de ventas (con título, vendedor/equipo y fecha) a un PDF listo para recortar y usar en presentaciones.",
         "Clientes (informe de visitas): se agregó «clientes activos» (los que compran, kg>0) con el % visitado y «visitas a activos», para saber cuántas visitas se hicieron sobre la cartera activa — en la vista del vendedor y en la de Gestión (por vendedor y del equipo).",
@@ -4688,10 +4693,11 @@ Martin|JORGE DANIEL ORTIZ OCAMPOS|
   }
   if($("#vpXlsCliVendBtn")) $("#vpXlsCliVendBtn").addEventListener("click", exportClienteVendedorExcel);
 
-  // ---- Enviar el gráfico de ventas a PDF (para recortar / presentación) ----
-  function exportChartPDF(){
-    var svg = $("#vpChart") ? $("#vpChart").querySelector("svg") : null;
-    var btn=$("#vpChartPdfBtn"), old=btn?btn.textContent:"";
+  // ---- Enviar un gráfico (SVG) a PDF A4 (para recortar / presentación) ----
+  // opts: {svg, title, subtitle, legendText, legendItems:[{color,label}], footer, fnameBase, btn}
+  function chartSVGToPDF(opts){
+    opts=opts||{};
+    var svg=opts.svg, btn=opts.btn, old=btn?btn.textContent:"";
     if(!svg){ toast("No hay gráfico para exportar.", true); return; }
     if(btn){ btn.disabled=true; btn.textContent="Generando…"; }
     function fin(){ if(btn){ btn.disabled=false; btn.textContent=old; } }
@@ -4702,9 +4708,8 @@ Martin|JORGE DANIEL ORTIZ OCAMPOS|
       clone.setAttribute("xmlns","http://www.w3.org/2000/svg");
       clone.setAttribute("width", vw); clone.setAttribute("height", vh);
       var svgStr=new XMLSerializer().serializeToString(clone);
-      var ttl=($("#vpTtl")&&$("#vpTtl").textContent||"Ventas").trim();
-      var sub=($("#vpSeller")&&$("#vpSeller").textContent||"").trim();
-      var legEl=$("#vpCmpLegend"); var legTxt=(legEl && !legEl.classList.contains("hidden")) ? legEl.textContent.replace(/\s+/g," ").trim() : "";
+      var ttl=(opts.title||"Gráfico").trim(), sub=(opts.subtitle||"").trim();
+      var legTxt=opts.legendText||"", legItems=opts.legendItems||null, footer=opts.footer||"Probal Track";
       var img=new Image();
       img.onload=function(){
         try{
@@ -4723,12 +4728,24 @@ Martin|JORGE DANIEL ORTIZ OCAMPOS|
           x.fillText((sub?sub+" · ":"")+"generado "+fmtDate(todayISO()), PW/2, 134);
           var M=40, chartW=PW-2*M, chartH=Math.round(chartW*vh/vw), chartY=160;
           x.drawImage(img, M, chartY, chartW, chartH);
-          var fy=chartY+chartH+18;
-          if(legTxt){ x.fillStyle="#5a6a5f"; x.font="12px Arial, sans-serif"; x.fillText(legTxt, PW/2, fy); }
-          x.fillStyle="#9aa39a"; x.font="10px Arial, sans-serif"; x.fillText("Probal Track · Ventas", PW/2, PH-34);
+          var fy=chartY+chartH+22;
+          if(legItems && legItems.length){
+            // chips de colores centrados
+            x.font="bold 12px Arial, sans-serif";
+            var gapW=22, parts=legItems.map(function(it){ return x.measureText(it.label).width+14+gapW; });
+            var totW=parts.reduce(function(a,b){return a+b;},0)-gapW, cx=(PW-totW)/2;
+            legItems.forEach(function(it){
+              x.fillStyle=it.color; x.fillRect(cx, fy-9, 11, 11);
+              x.fillStyle="#3a463c"; x.textAlign="left"; x.fillText(it.label, cx+16, fy);
+              cx += x.measureText(it.label).width+14+gapW;
+            });
+            x.textAlign="center";
+          } else if(legTxt){ x.fillStyle="#5a6a5f"; x.font="12px Arial, sans-serif"; x.fillText(legTxt, PW/2, fy); }
+          x.fillStyle="#9aa39a"; x.font="10px Arial, sans-serif"; x.fillText(footer, PW/2, PH-34);
           var pages=[{jpeg:b64ToBytes(c.toDataURL("image/jpeg",0.92)), w:c.width, h:c.height}];
           var pdf=buildPDF(pages);
-          var fname="Grafico_"+ttl.replace(/[^0-9A-Za-zÁÉÍÓÚáéíóúÑñ ]/g,"").replace(/\s+/g,"_").slice(0,40)+"_"+todayISO()+".pdf";
+          var base=(opts.fnameBase||ttl).replace(/[^0-9A-Za-zÁÉÍÓÚáéíóúÑñ ]/g,"").replace(/\s+/g,"_").slice(0,40);
+          var fname="Grafico_"+base+"_"+todayISO()+".pdf";
           if(!(window.claude && window.claude.use)){
             var blob=new Blob([pdf],{type:"application/pdf"}), url=URL.createObjectURL(blob);
             var a=document.createElement("a"); a.href=url; a.download=fname; document.body.appendChild(a); a.click(); a.remove();
@@ -4743,7 +4760,25 @@ Martin|JORGE DANIEL ORTIZ OCAMPOS|
       img.src="data:image/svg+xml;charset=utf-8,"+encodeURIComponent(svgStr);
     }catch(e){ toast("Error al generar el PDF.", true); fin(); }
   }
+  function exportChartPDF(){
+    var svg = $("#vpChart") ? $("#vpChart").querySelector("svg") : null;
+    var legEl=$("#vpCmpLegend"), legTxt=(legEl && !legEl.classList.contains("hidden")) ? legEl.textContent.replace(/\s+/g," ").trim() : "";
+    chartSVGToPDF({ svg:svg,
+      title:($("#vpTtl")&&$("#vpTtl").textContent||"Ventas").trim(),
+      subtitle:($("#vpSeller")&&$("#vpSeller").textContent||"").trim(),
+      legendText:legTxt, footer:"Probal Track · Ventas", fnameBase:($("#vpTtl")&&$("#vpTtl").textContent||"Ventas"), btn:$("#vpChartPdfBtn") });
+  }
+  function exportPlanChartPDF(){
+    var svg = $("#planChart") ? $("#planChart").querySelector("svg") : null;
+    var selName = (planSeller==="__all__") ? "Todo el equipo" : (SELLER_BY[planSeller] ? SELLER_BY[planSeller].name : "");
+    chartSVGToPDF({ svg:svg,
+      title:"Previsto vs Realizado vs Objetivo (t/mes)",
+      subtitle:(selName?selName+" · ":"")+planYear(),
+      legendItems:[{color:"#2f6b43",label:"Previsto"},{color:"#1f6091",label:"Realizado"},{color:"#c07a2b",label:"Objetivo"}],
+      footer:"Probal Track · Planificación", fnameBase:"Previsto_Realizado_"+planYear(), btn:$("#planChartPdfBtn") });
+  }
   if($("#vpChartPdfBtn")) $("#vpChartPdfBtn").addEventListener("click", exportChartPDF);
+  if($("#planChartPdfBtn")) $("#planChartPdfBtn").addEventListener("click", exportPlanChartPDF);
 
   // ---- comparación de años en el gráfico de ventas (2026 vs 2027, por vendedor/equipo o cliente) ----
   var vpCmp=false, vpCmpA=null, vpCmpB=null;
@@ -6375,7 +6410,7 @@ Martin|JORGE DANIEL ORTIZ OCAMPOS|
     var back ='<div class="drill-head"><button class="drill-back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>Todos</button>'+
       '<span class="drill-name"><span class="sd" style="background:'+s.color+'"></span>'+esc(s.name)+'</span></div>';
     drawDonut(data, kpiEl, chartEl, {
-      label:label, canDelete:true, canEdit:true, which:which, sellerId:sellerId, prependHTML:back, showState:(which==="prospectos"),
+      label:label, kpiHTML:kpiHTML, canDelete:true, canEdit:true, which:which, sellerId:sellerId, prependHTML:back, showState:(which==="prospectos"),
       onBack:function(){ renderMgrChart(which); },
       refresh:function(){ renderMgrDrill(which, sellerId); }
     });
