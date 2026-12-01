@@ -3023,6 +3023,9 @@ Martin|JORGE DANIEL ORTIZ OCAMPOS|
   // Historial de versiones (changelog). Al agregar una mejora: sumar una entrada
   // arriba con la fecha y bumpear el número. APP_VERSION = la última entrada.
   var CHANGELOG = [
+    { v:"1.189", d:"01/12/2026", n:[
+        "Planificación: el gráfico «Previsto vs Realizado vs Objetivo» ahora está liberado para todos los vendedores desde Enero (antes el vendedor lo veía bloqueado en Sep→Dic). Cada vendedor ve su cartera de Ene a Dic y puede filtrar los meses con los selectores, igual que Gestión."
+      ] },
     { v:"1.188", d:"30/11/2026", n:[
         "Clientes y Prospectos: nuevo botón «Enviar gráfico a PDF (torta + leyenda)» debajo de cada torta — exporta la torta por colores con una leyenda que muestra, por cada cliente/prospecto de la porción, el nº de visitas y su %. Disponible en la vista del vendedor y en la de Gestión (y al entrar a un vendedor, la torta de sus clientes)."
       ] },
@@ -3786,12 +3789,12 @@ Martin|JORGE DANIEL ORTIZ OCAMPOS|
     if(mgr){ fillSellerSelect($("#planSellerSel"), (planSeller&&planSeller!=="")?planSeller:"__all__"); }
     else if(current){ planSeller=current.id; $("#planSellerSel").innerHTML='<option value="'+current.id+'">'+esc(current.name)+'</option>'; $("#planSellerSel").value=current.id; }
     if($("#planSellerSel")) $("#planSellerSel").disabled=!mgr;
-    // Gráfico: gestor completo y filtrable (Ene→Dic); vendedor bloqueado en Sep→Dic
-    planMonFrom = mgr ? 1 : 9;
+    // Gráfico Previsto vs Realizado: liberado Ene→Dic y filtrable para TODOS (gestor y vendedores)
+    planMonFrom = 1;
     planMonTo   = 12;
     fillPlanMonths();
-    if($("#planMonFrom")) $("#planMonFrom").disabled=!mgr;
-    if($("#planMonTo")) $("#planMonTo").disabled=!mgr;
+    if($("#planMonFrom")) $("#planMonFrom").disabled=false;
+    if($("#planMonTo")) $("#planMonTo").disabled=false;
     if($("#objOpenBtn")) $("#objOpenBtn").style.display=mgr?"":"none"; // Objetivo por línea: solo Gestión
     if($("#planXlsBtn")) $("#planXlsBtn").style.display=""; // Exportar Excel: Gestión y vendedores (cada uno su cartera)
     $("#planPage").classList.remove("hidden"); renderPlan(); }
